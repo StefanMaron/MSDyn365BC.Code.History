@@ -1,4 +1,0 @@
-{
-  "access_token": "MockServicePacket346",
-  "refresh_token": "456"
-}

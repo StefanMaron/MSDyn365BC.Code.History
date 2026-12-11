@@ -1,4 +1,0 @@
-{
-  "access_token": "123",
-  "refresh_token": "456"
-}
