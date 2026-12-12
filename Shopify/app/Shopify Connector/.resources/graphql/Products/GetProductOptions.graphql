@@ -1,2 +1,0 @@
-# cost: 2
-{"query":"{product(id: \"gid://shopify/Product/{{ProductId}}\") {id title options {id name}}}"}
