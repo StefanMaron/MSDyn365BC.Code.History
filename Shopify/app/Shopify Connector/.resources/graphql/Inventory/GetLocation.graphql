@@ -1,2 +1,0 @@
-# cost: 2
-{"query": "{ location(id: \"gid://shopify/Location/{{Id}}\") { fulfillmentService { id callbackUrl } } }"}

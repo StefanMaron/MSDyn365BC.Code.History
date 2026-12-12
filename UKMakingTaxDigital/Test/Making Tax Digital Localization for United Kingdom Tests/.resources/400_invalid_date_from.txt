@@ -1,4 +1,0 @@
-{
-  "message":"INVALID_DATE_FROM",
-  "statusCode":"400"
-}
