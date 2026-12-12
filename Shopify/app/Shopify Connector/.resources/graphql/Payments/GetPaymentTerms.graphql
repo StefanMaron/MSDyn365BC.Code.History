@@ -1,2 +1,0 @@
-# cost: 1
-{"query": "{paymentTermsTemplates{id name paymentTermsType dueInDays description translatedName}}"}
