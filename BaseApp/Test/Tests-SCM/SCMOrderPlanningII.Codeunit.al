@@ -2,6 +2,7 @@ codeunit 137087 "SCM Order Planning - II"
 {
     Subtype = Test;
     TestPermissions = Disabled;
+    EventSubscriberInstance = Manual;
 
     trigger OnRun()
     begin
@@ -14,6 +15,7 @@ codeunit 137087 "SCM Order Planning - II"
         LocationBlue: Record Location;
         LocationBlue2: Record Location;
         LocationIntransit: Record Location;
+        RequisitionLineOnCheckBlockedItem: Record "Requisition Line";
         SalesReceivablesSetup: Record "Sales & Receivables Setup";
         Assert: Codeunit Assert;
         LibraryTestInitialize: Codeunit "Library - Test Initialize";
@@ -30,14 +32,30 @@ codeunit 137087 "SCM Order Planning - II"
         LibraryPurchase: Codeunit "Library - Purchase";
         LibraryRandom: Codeunit "Library - Random";
         LibraryUtility: Codeunit "Library - Utility";
+        CheckBlockedItemItemNo: Code[20];
+        CheckBlockedItemEventCount: Integer;
+        HandleCheckBlockedItem: Boolean;
+        NotBlockedItemNo: Code[20];
+        NotBlockedItemEventCount: Integer;
+        ExpectedSkippedBlockedItemNo: Code[20];
+        ExpectedPlannedItemNo: Code[20];
+        BlockedItemsSkippedMessageShown: Boolean;
         DemandTypeGlobal: Option Sales,Production;
         IsInitialized: Boolean;
+        BlockedItemNos: List of [Code[20]];
         ValidationError: Label '%1  must be %2 in %3.';
         LocationErrorText: Label 'Location Code must be equal to ''%1''  in Requisition Line';
         ExpectedQuantity: Decimal;
         QuantityError: Label 'Available Quantity must match.';
         RequisitionLineMustNotExist: Label 'Requisition Line must not exist for Item %1.';
         PostDateOutOfRangeErr: Label 'Posting Date is not within your range of allowed posting dates in Warehouse Shipment Header No.=';
+        OnBeforeCheckBlockedItemCountErr: Label 'OnBeforeCheckBlockedItem must be raised exactly once for the blocked item.';
+        UnexpectedCheckBlockedItemEventCountErr: Label 'OnBeforeCheckBlockedItem is raised an unexpected number of times for the handled blocked item.';
+        HandledCheckBlockedItemEventCountErr: Label 'OnBeforeCheckBlockedItem must be raised for the handled blocked item as many times as for an item that is not blocked.';
+        BlockedItemsSkippedMsg: Label 'Demand for the following blocked items was not planned: %1', Comment = '%1 = list of item numbers';
+        AllDemandBlockedErr: Label 'No planning lines were created because all items with unplanned demand are blocked: %1', Comment = '%1 = list of item numbers';
+        AllItemsAvailableErr: Label 'All items are available and no planning lines are created.';
+        BlockedItemsSkippedMessageNotShownErr: Label 'A message about skipped blocked items must be shown.';
 
     [Test]
     [HandlerFunctions('MakeSupplyOrdersPageHandler')]
@@ -1343,12 +1361,271 @@ codeunit 137087 "SCM Order Planning - II"
         Assert.RecordIsEmpty(RequisitionLine);
     end;
 
+    [Test]
+    [HandlerFunctions('BlockedItemsSkippedMessageHandler')]
+    procedure PlanningNotStoppedWhenItemIsBlocked()
+    var
+        Item: array[2] of Record Item;
+        RequisitionLine: Record "Requisition Line";
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        TempSalesReceivablesSetup: Record "Sales & Receivables Setup" temporary;
+        Quantity: Decimal;
+        i: Integer;
+    begin
+        // [SCENARIO 651525] The valid item should produce a planning result even though another demand item is blocked.
+        Initialize();
+        UpdateSalesReceivablesSetup(TempSalesReceivablesSetup);
+
+        Quantity := LibraryRandom.RandIntInRange(50, 100);
+
+        // [GIVEN] Create two items with Reordering Policy = "Lot-for-Lot".
+        for i := 1 to 2 do begin
+            LibraryInventory.CreateItem(Item[i]);
+            Item[i].Validate("Reordering Policy", Item[i]."Reordering Policy"::"Lot-for-Lot");
+            Item[i].Modify(true);
+        end;
+
+        // [GIVEN] Create Sales Orders for the two items.
+        LibrarySales.CreateSalesDocumentWithItem(
+          SalesHeader, SalesLine, SalesHeader."Document Type"::Order, '', Item[1]."No.", Quantity, '', WorkDate());
+        CreateSalesLine(SalesHeader, Item[2]."No.", '', Quantity, Quantity);
+
+        // [GIVEN] Block the first item.
+        BlockItem(Item[1]);
+        SetExpectedBlockedItemsSkippedMessage(Item[1]."No.", Item[2]."No.");
+
+        // [WHEN] Calculate Order Plan for Sales.
+        LibraryPlanning.CalculateOrderPlanSales(RequisitionLine);
+
+        // [THEN] A message informs that the demand for the blocked first item was not planned.
+        Assert.IsTrue(BlockedItemsSkippedMessageShown, BlockedItemsSkippedMessageNotShownErr);
+
+        // [THEN] Verify that the requisition line exists for the second item.
+        FindRequisitionLine(RequisitionLine, SalesHeader."No.", Item[2]."No.", '');
+
+        // [THEN] Verify that no requisition line exists for the blocked first item.
+        RequisitionLine.SetRange("No.", Item[1]."No.");
+        Assert.RecordIsEmpty(RequisitionLine);
+
+        // Tear Down.
+        RestoreSalesReceivableSetup(TempSalesReceivablesSetup);
+    end;
+
+    [Test]
+    [HandlerFunctions('BlockedItemsSkippedMessageHandler')]
+    procedure DemandHeaderNotCreatedWhenAllItemsOfDocumentAreBlocked()
+    var
+        Item: array[2] of Record Item;
+        RequisitionLine: Record "Requisition Line";
+        SalesHeader: array[2] of Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        TempSalesReceivablesSetup: Record "Sales & Receivables Setup" temporary;
+        Quantity: Decimal;
+        i: Integer;
+    begin
+        // [SCENARIO 651525] Order Planning does not keep a demand header for a document whose only demand item is blocked.
+        Initialize();
+        UpdateSalesReceivablesSetup(TempSalesReceivablesSetup);
+
+        Quantity := LibraryRandom.RandIntInRange(50, 100);
+
+        // [GIVEN] Two items with Reordering Policy = "Lot-for-Lot" and a sales order for each item.
+        for i := 1 to 2 do begin
+            LibraryInventory.CreateItem(Item[i]);
+            Item[i].Validate("Reordering Policy", Item[i]."Reordering Policy"::"Lot-for-Lot");
+            Item[i].Modify(true);
+            LibrarySales.CreateSalesDocumentWithItem(
+              SalesHeader[i], SalesLine, SalesHeader[i]."Document Type"::Order, '', Item[i]."No.", Quantity, '', WorkDate());
+        end;
+
+        // [GIVEN] Block the item of the first sales order.
+        BlockItem(Item[1]);
+        SetExpectedBlockedItemsSkippedMessage(Item[1]."No.", Item[2]."No.");
+
+        // [WHEN] Calculate Order Plan for Sales.
+        LibraryPlanning.CalculateOrderPlanSales(RequisitionLine);
+
+        // [THEN] A message informs that the demand for the blocked item was not planned.
+        Assert.IsTrue(BlockedItemsSkippedMessageShown, BlockedItemsSkippedMessageNotShownErr);
+
+        // [THEN] The second sales order is planned.
+        FindRequisitionLine(RequisitionLine, SalesHeader[2]."No.", Item[2]."No.", '');
+
+        // [THEN] Neither a demand header nor a demand line exists for the first sales order.
+        RequisitionLine.Reset();
+        RequisitionLine.SetRange("Demand Order No.", SalesHeader[1]."No.");
+        Assert.RecordIsEmpty(RequisitionLine);
+
+        // Tear Down.
+        RestoreSalesReceivableSetup(TempSalesReceivablesSetup);
+    end;
+
+    [Test]
+    [HandlerFunctions('BlockedItemsSkippedMessageHandler')]
+    procedure CheckBlockedItemEventRaisedOnceWhenBlockedItemIsSkipped()
+    var
+        Item: array[2] of Record Item;
+        RequisitionLine: Record "Requisition Line";
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        TempSalesReceivablesSetup: Record "Sales & Receivables Setup" temporary;
+        Quantity: Decimal;
+    begin
+        // [SCENARIO 651525] When no subscriber handles OnBeforeCheckBlockedItem, the event is raised once at its regular place and the blocked item is skipped by Order Planning.
+        Initialize();
+        UpdateSalesReceivablesSetup(TempSalesReceivablesSetup);
+
+        Quantity := LibraryRandom.RandIntInRange(50, 100);
+
+        // [GIVEN] Items "I1" and "I2" with Reordering Policy = "Lot-for-Lot".
+        // [GIVEN] Sales order with a line for "I1" on location "L" and a line for "I2".
+        CreateTwoLotForLotItemsAndSalesOrder(Item, SalesHeader, SalesLine, LocationBlue.Code, Quantity);
+
+        // [GIVEN] Item "I1" is blocked.
+        BlockItem(Item[1]);
+
+        // [GIVEN] Subscriber to OnBeforeCheckBlockedItem only tracks calls for item "I1" and does not set IsHandled.
+        CheckBlockedItemItemNo := Item[1]."No.";
+        HandleCheckBlockedItem := false;
+        SetExpectedBlockedItemsSkippedMessage(Item[1]."No.", Item[2]."No.");
+        BindSubscription(this);
+
+        // [WHEN] Calculate Order Plan for Sales.
+        LibraryPlanning.CalculateOrderPlanSales(RequisitionLine);
+        UnbindSubscription(this);
+
+        // [THEN] A message informs that the demand for the blocked item "I1" was not planned.
+        Assert.IsTrue(BlockedItemsSkippedMessageShown, BlockedItemsSkippedMessageNotShownErr);
+
+        // [THEN] OnBeforeCheckBlockedItem is raised exactly once for item "I1".
+        Assert.AreEqual(1, CheckBlockedItemEventCount, OnBeforeCheckBlockedItemCountErr);
+
+        // [THEN] At the time of the event, the requisition line is initialized for order planning and populated from the demand.
+        VerifyRequisitionLineOnCheckBlockedItem(Item[1]."No.", LocationBlue.Code);
+
+        // [THEN] No requisition line exists for the blocked item "I1".
+        RequisitionLine.Reset();
+        RequisitionLine.SetRange(Type, RequisitionLine.Type::Item);
+        RequisitionLine.SetRange("No.", Item[1]."No.");
+        Assert.RecordIsEmpty(RequisitionLine);
+
+        // [THEN] Requisition line exists for item "I2".
+        RequisitionLine.Reset();
+        FindRequisitionLine(RequisitionLine, SalesHeader."No.", Item[2]."No.", '');
+        RequisitionLine.TestField(Quantity, Quantity);
+
+        // Tear Down.
+        RestoreSalesReceivableSetup(TempSalesReceivablesSetup);
+    end;
+
+    [Test]
+    procedure BlockedItemPlannedWhenCheckBlockedItemEventIsHandled()
+    var
+        Item: array[2] of Record Item;
+        RequisitionLine: Record "Requisition Line";
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        TempSalesReceivablesSetup: Record "Sales & Receivables Setup" temporary;
+        Quantity: Decimal;
+        i: Integer;
+    begin
+        // [SCENARIO 651525] When a subscriber handles OnBeforeCheckBlockedItem, Order Planning does not skip the blocked item, and the event is raised at its regular places only.
+        Initialize();
+        UpdateSalesReceivablesSetup(TempSalesReceivablesSetup);
+
+        Quantity := LibraryRandom.RandIntInRange(50, 100);
+
+        // [GIVEN] Items "I1" and "I2" with Reordering Policy = "Lot-for-Lot".
+        for i := 1 to 2 do begin
+            LibraryInventory.CreateItem(Item[i]);
+            Item[i].Validate("Reordering Policy", Item[i]."Reordering Policy"::"Lot-for-Lot");
+            Item[i].Modify(true);
+        end;
+
+        // [GIVEN] Sales order with lines for "I1" and "I2" on location "L".
+        LibrarySales.CreateSalesDocumentWithItem(
+          SalesHeader, SalesLine, SalesHeader."Document Type"::Order, '', Item[1]."No.", Quantity, LocationBlue.Code, WorkDate());
+        CreateSalesLine(SalesHeader, Item[2]."No.", LocationBlue.Code, Quantity, Quantity);
+
+        // [GIVEN] Item "I1" is blocked.
+        BlockItem(Item[1]);
+
+        // [GIVEN] Subscriber to OnBeforeCheckBlockedItem sets IsHandled for item "I1" and tracks the calls for both items.
+        CheckBlockedItemItemNo := Item[1]."No.";
+        NotBlockedItemNo := Item[2]."No.";
+        HandleCheckBlockedItem := true;
+        BindSubscription(this);
+
+        // [WHEN] Calculate Order Plan for Sales.
+        LibraryPlanning.CalculateOrderPlanSales(RequisitionLine);
+        UnbindSubscription(this);
+
+        // [THEN] OnBeforeCheckBlockedItem is raised for item "I1" exactly twice: on validation of "No." and on validation of blank "Variant Code", which validates "No." again.
+        Assert.AreEqual(2, CheckBlockedItemEventCount, UnexpectedCheckBlockedItemEventCountErr);
+
+        // [THEN] OnBeforeCheckBlockedItem is raised for the handled blocked item "I1" as many times as for the not blocked item "I2".
+        Assert.AreEqual(NotBlockedItemEventCount, CheckBlockedItemEventCount, HandledCheckBlockedItemEventCountErr);
+
+        // [THEN] At the time of the first event, the requisition line is initialized for order planning and populated from the demand.
+        VerifyRequisitionLineOnCheckBlockedItem(Item[1]."No.", LocationBlue.Code);
+
+        // [THEN] Requisition line for the blocked item "I1" is created with the demanded quantity.
+        FindRequisitionLine(RequisitionLine, SalesHeader."No.", Item[1]."No.", LocationBlue.Code);
+        RequisitionLine.TestField(Quantity, Quantity);
+
+        // [THEN] Requisition line for item "I2" is created with the demanded quantity.
+        RequisitionLine.Reset();
+        FindRequisitionLine(RequisitionLine, SalesHeader."No.", Item[2]."No.", LocationBlue.Code);
+        RequisitionLine.TestField(Quantity, Quantity);
+
+        // Tear Down.
+        RestoreSalesReceivableSetup(TempSalesReceivablesSetup);
+    end;
+
+    [Test]
+    procedure SpecificErrorWhenAllDemandItemsAreBlocked()
+    var
+        Item: Record Item;
+        RequisitionLine: Record "Requisition Line";
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        TempSalesReceivablesSetup: Record "Sales & Receivables Setup" temporary;
+        OrderPlanningMgt: Codeunit "Order Planning Mgt.";
+    begin
+        // [SCENARIO 651525] When all unplanned demand belongs to blocked items, Order Planning reports the blocked items instead of stating that all items are available.
+        Initialize();
+        UpdateSalesReceivablesSetup(TempSalesReceivablesSetup);
+
+        // [GIVEN] Item "I" with Reordering Policy = "Lot-for-Lot" and a sales order for it.
+        LibraryInventory.CreateItem(Item);
+        Item.Validate("Reordering Policy", Item."Reordering Policy"::"Lot-for-Lot");
+        Item.Modify(true);
+        LibrarySales.CreateSalesDocumentWithItem(
+          SalesHeader, SalesLine, SalesHeader."Document Type"::Order, '', Item."No.", LibraryRandom.RandIntInRange(50, 100), '', WorkDate());
+
+        // [GIVEN] Item "I" is blocked.
+        BlockItem(Item);
+
+        // [WHEN] Calculate Order Plan for the specific sales order.
+        asserterror OrderPlanningMgt.PlanSpecificSalesOrder(RequisitionLine, SalesHeader."No.");
+
+        // [THEN] Error states that no planning lines were created because the items are blocked, and lists item "I".
+        Assert.ExpectedError(StrSubstNo(AllDemandBlockedErr, ''));
+        Assert.ExpectedError(Item."No.");
+        Assert.IsFalse(StrPos(GetLastErrorText(), AllItemsAvailableErr) > 0, AllItemsAvailableErr);
+
+        // Tear Down.
+        RestoreSalesReceivableSetup(TempSalesReceivablesSetup);
+    end;
+
     local procedure Initialize()
     var
         LibraryERMCountryData: Codeunit "Library - ERM Country Data";
     begin
         LibraryTestInitialize.OnTestInitialize(CODEUNIT::"SCM Order Planning - II");
         ClearGlobals();
+        UnblockItemsBlockedByPreviousTests();
 
         LibraryApplicationArea.EnableEssentialSetup();
 
@@ -1371,6 +1648,15 @@ codeunit 137087 "SCM Order Planning - II"
     begin
         Clear(DemandTypeGlobal);
         Clear(ExpectedQuantity);
+        Clear(RequisitionLineOnCheckBlockedItem);
+        Clear(CheckBlockedItemItemNo);
+        Clear(CheckBlockedItemEventCount);
+        Clear(HandleCheckBlockedItem);
+        Clear(NotBlockedItemNo);
+        Clear(NotBlockedItemEventCount);
+        Clear(ExpectedSkippedBlockedItemNo);
+        Clear(ExpectedPlannedItemNo);
+        Clear(BlockedItemsSkippedMessageShown);
         RequisitionLine.DeleteAll();
         ClearManufacturingUserTemplate();
     end;
@@ -1796,6 +2082,61 @@ codeunit 137087 "SCM Order Planning - II"
         RequisitionLine.SetRange("No.", No);
         RequisitionLine.SetRange("Location Code", LocationCode);
         RequisitionLine.FindFirst();
+    end;
+
+    local procedure CreateTwoLotForLotItemsAndSalesOrder(var Item: array[2] of Record Item; var SalesHeader: Record "Sales Header"; var SalesLine: Record "Sales Line"; FirstItemLocationCode: Code[10]; Quantity: Decimal)
+    var
+        i: Integer;
+    begin
+        for i := 1 to 2 do begin
+            LibraryInventory.CreateItem(Item[i]);
+            Item[i].Validate("Reordering Policy", Item[i]."Reordering Policy"::"Lot-for-Lot");
+            Item[i].Modify(true);
+        end;
+
+        LibrarySales.CreateSalesDocumentWithItem(
+          SalesHeader, SalesLine, SalesHeader."Document Type"::Order, '', Item[1]."No.", Quantity, FirstItemLocationCode, WorkDate());
+        CreateSalesLine(SalesHeader, Item[2]."No.", '', Quantity, Quantity);
+    end;
+
+    local procedure BlockItem(var Item: Record Item)
+    begin
+        Item.Get(Item."No.");
+        Item.Validate(Blocked, true);
+        Item.Modify(true);
+        BlockedItemNos.Add(Item."No.");
+    end;
+
+    local procedure UnblockItemsBlockedByPreviousTests()
+    var
+        Item: Record Item;
+        ItemNo: Code[20];
+    begin
+        // Order Planning commits, so blocked items with open demand could leak into subsequent tests.
+        foreach ItemNo in BlockedItemNos do
+            if Item.Get(ItemNo) then
+                if Item.Blocked then begin
+                    Item.Validate(Blocked, false);
+                    Item.Modify(true);
+                end;
+        Clear(BlockedItemNos);
+        Commit();
+    end;
+
+    local procedure SetExpectedBlockedItemsSkippedMessage(SkippedItemNo: Code[20]; PlannedItemNo: Code[20])
+    begin
+        ExpectedSkippedBlockedItemNo := SkippedItemNo;
+        ExpectedPlannedItemNo := PlannedItemNo;
+        BlockedItemsSkippedMessageShown := false;
+    end;
+
+    local procedure VerifyRequisitionLineOnCheckBlockedItem(ItemNo: Code[20]; LocationCode: Code[10])
+    begin
+        RequisitionLineOnCheckBlockedItem.TestField(Type, RequisitionLineOnCheckBlockedItem.Type::Item);
+        RequisitionLineOnCheckBlockedItem.TestField("No.", ItemNo);
+        RequisitionLineOnCheckBlockedItem.TestField("Location Code", LocationCode);
+        RequisitionLineOnCheckBlockedItem.TestField("Planning Line Origin", RequisitionLineOnCheckBlockedItem."Planning Line Origin"::"Order Planning");
+        RequisitionLineOnCheckBlockedItem.TestField("Journal Batch Name", RequisitionLineOnCheckBlockedItem.GetJnlBatchNameForOrderPlanning());
     end;
 
     local procedure FindProdOrderComponent(var ProdOrderComponent: Record "Prod. Order Component"; ProdOrderNo: Code[20]; ItemNo: Code[20])
@@ -2233,5 +2574,29 @@ codeunit 137087 "SCM Order Planning - II"
     begin
         Reply := true;
     end;
-}
 
+    [EventSubscriber(ObjectType::Table, Database::"Requisition Line", 'OnBeforeCheckBlockedItem', '', false, false)]
+    local procedure OnBeforeCheckBlockedItemHandler(var RequisitionLine: Record "Requisition Line"; var IsHandled: Boolean)
+    begin
+        if RequisitionLine."No." = NotBlockedItemNo then
+            NotBlockedItemEventCount += 1;
+
+        if RequisitionLine."No." <> CheckBlockedItemItemNo then
+            exit;
+
+        CheckBlockedItemEventCount += 1;
+        if CheckBlockedItemEventCount = 1 then
+            RequisitionLineOnCheckBlockedItem := RequisitionLine;
+        if HandleCheckBlockedItem then
+            IsHandled := true;
+    end;
+
+    [MessageHandler]
+    procedure BlockedItemsSkippedMessageHandler(Message: Text[1024])
+    begin
+        Assert.ExpectedMessage(StrSubstNo(BlockedItemsSkippedMsg, ''), Message);
+        Assert.ExpectedMessage(ExpectedSkippedBlockedItemNo, Message);
+        Assert.IsFalse(StrPos(Message, ExpectedPlannedItemNo) > 0, Message);
+        BlockedItemsSkippedMessageShown := true;
+    end;
+}
