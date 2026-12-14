@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '0 0 * * *'
   workflow_dispatch:
+    inputs:
+      lookbackDays:
+        description: 'Number of days to look back for new artifact versions'
+        required: false
+        default: '2'
 
 jobs:
   prepare:
@@ -14,14 +19,14 @@ jobs:
       countries: ${{ steps.load_countries.outputs.countries }}
       
     steps:
-      - name: Install BC Container Helper
-        shell: pwsh   
-        run: Install-Module bccontainerhelper -force
-
       - name: Check out the repository to the runner
         uses: actions/checkout@v4.1.2
         with:
           ref: master
+
+      - name: Install BC Container Helper
+        shell: pwsh
+        run: ./scripts/Install-BcContainerHelper.ps1
       
       - name: Load Countries
         id: load_countries
@@ -42,16 +47,16 @@ jobs:
       matrix: ${{ fromJson(needs.prepare.outputs.countries) }}
 
     steps:
-      - name: Install BC Container Helper
-        shell: pwsh   
-        run: Install-Module bccontainerhelper -force
-
       - name: Check out the repository to the runner
         uses: actions/checkout@v4.2.1
-        
+
+      - name: Install BC Container Helper
+        shell: pwsh
+        run: ./scripts/Install-BcContainerHelper.ps1
+
       - name: Build Commits
         shell: pwsh       
         run: |
-          ./scripts/Auto_load_versions.ps1 -country ${{matrix.countries}}
+          ./scripts/Auto_load_versions.ps1 -country ${{matrix.countries}} -lookbackDays ${{ inputs.lookbackDays || 2 }}
       
     

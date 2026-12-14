@@ -1,11 +1,12 @@
 ﻿param (
-    [string]$country = 'w1'
+    [string]$country = 'w1',
+    [int]$lookbackDays = 2
 )
 
 $ErrorActionPreference = "SilentlyContinue"
 
 [System.Collections.ArrayList]$Versions = @()
-Get-BCArtifactUrl -select All -Type OnPrem -country $country -after ([DateTime]::Today.AddDays(-2)) | % {
+Get-BCArtifactUrl -select All -Type OnPrem -country $country -after ([DateTime]::Today.AddDays(-$lookbackDays)) | % {
 # Get-BCArtifactUrl -select All -Type OnPrem -country $country | % {
     [System.Uri]$Url = $_
     $TempString = $Url.AbsolutePath
@@ -75,12 +76,24 @@ $Versions | Sort-Object -Property Country, Version | % {
         }
 
         #Localization folder
+        $TargetPathOfVersion = $null
         
         $TargetPathOfVersion = (Join-Path $LocalizationPath (Get-ChildItem -Path $LocalizationPath -filter "Applications")[0].Name)
 
         if (-not (Test-Path $TargetPathOfVersion)) {
             #Platform Folder
             $TargetPathOfVersion = (Join-Path $PlatformPath (Get-ChildItem -Path $PlatformPath -filter "Applications")[0].Name)
+        }
+
+        # Never commit a version without source code: fail the job instead.
+        # exit, not throw: $ErrorActionPreference = SilentlyContinue would swallow a throw.
+        $HasSource = $TargetPathOfVersion -and
+            ((Split-Path $TargetPathOfVersion -Leaf) -eq 'Applications') -and
+            (Test-Path $TargetPathOfVersion -PathType Container) -and
+            (Get-ChildItem -Path $TargetPathOfVersion -Recurse -File | Select-Object -First 1)
+        if (-not $HasSource) {
+            Write-Host "::error::No Applications folder with files found for $($country)-$($version.ToString()). Not committing."
+            exit 1
         }
         
         & "scripts/UpdateALRepo.ps1" -SourcePath $TargetPathOfVersion -RepoPath (Split-Path $PSScriptRoot -Parent) -Version $version -Localization $country
