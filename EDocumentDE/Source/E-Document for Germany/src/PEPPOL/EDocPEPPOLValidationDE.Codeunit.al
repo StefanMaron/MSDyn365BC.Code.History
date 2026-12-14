@@ -3,6 +3,7 @@ namespace Microsoft.eServices.EDocument.IO.Peppol;
 using Microsoft.eServices.EDocument;
 using Microsoft.eServices.EDocument.Formats;
 using Microsoft.Peppol;
+using Microsoft.Sales.Customer;
 using Microsoft.Sales.Document;
 using Microsoft.Sales.History;
 using Microsoft.Sales.Peppol;
@@ -211,13 +212,26 @@ codeunit 13921 "EDoc PEPPOL Validation DE"
         if not IsValidationDocument(SalesHeader) then
             exit;
         if SkipVATRegNoCheck then
-            IsHandled := true;
+            IsHandled := true
+        else
+            if CustomerUsesRegistrationNo(SalesHeader."Bill-to Customer No.") then
+                IsHandled := true;
 #if not CLEAN29
 #pragma warning disable AL0432
         if BuyerReference = BuyerReference::"Customer Reference" then
             IsHandled := true;
 #pragma warning restore AL0432
 #endif
+    end;
+
+    local procedure CustomerUsesRegistrationNo(CustomerNo: Code[20]): Boolean
+    var
+        Customer: Record Customer;
+    begin
+        Customer.SetLoadFields("Use Reg. No. in E-Document", "Registration Number");
+        if not Customer.Get(CustomerNo) then
+            exit(false);
+        exit(Customer."Use Reg. No. in E-Document" and (Customer."Registration Number" <> ''));
     end;
 
     internal procedure SetSkipVATRegNoCheck(NewSkipVATRegNoCheck: Boolean)
