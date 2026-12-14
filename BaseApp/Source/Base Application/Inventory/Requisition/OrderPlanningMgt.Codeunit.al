@@ -34,6 +34,9 @@ codeunit 5522 "Order Planning Mgt."
         Text004: Label 'All items are available and no planning lines are created.';
 #pragma warning restore AA0074
         DelReqLine: Boolean;
+        SkippedBlockedItems: List of [Code[20]];
+        BlockedItemsSkippedMsg: Label 'Demand for the following blocked items was not planned: %1', Comment = '%1 = list of item numbers';
+        AllDemandBlockedErr: Label 'No planning lines were created because all items with unplanned demand are blocked: %1', Comment = '%1 = list of item numbers';
 
     procedure GetOrdersToPlan(var ReqLine: Record "Requisition Line")
     begin
@@ -120,6 +123,7 @@ codeunit 5522 "Order Planning Mgt."
         TempUnplannedDemand.SetRange(Level, 0);
 
         i := 0;
+        Clear(SkippedBlockedItems);
         Window.Open(Text000);
         WindowUpdateDateTime := CurrentDateTime;
         NoOfRecords := TempUnplannedDemand.Count;
@@ -141,18 +145,37 @@ codeunit 5522 "Order Planning Mgt."
         RequisitionLine.Reset();
         RequisitionLine.SetCurrentKey("User ID", "Worksheet Template Name");
         RequisitionLine.SetRange("User ID", UserId);
-        if not RequisitionLine.FindFirst() then
+        if not RequisitionLine.FindFirst() then begin
+            if SkippedBlockedItems.Count() > 0 then
+                Error(AllDemandBlockedErr, GetSkippedBlockedItemsText());
             Error(Text004);
+        end;
 
         OnAfterTransformUnplannedDemandToRequisitionLines(RequisitionLine);
         Commit();
+
+        if (SkippedBlockedItems.Count() > 0) and GuiAllowed() then
+            Message(BlockedItemsSkippedMsg, GetSkippedBlockedItemsText());
+    end;
+
+    local procedure GetSkippedBlockedItemsText() ItemsText: Text
+    var
+        ItemNo: Code[20];
+    begin
+        foreach ItemNo in SkippedBlockedItems do
+            if ItemsText = '' then
+                ItemsText := ItemNo
+            else
+                ItemsText += ', ' + ItemNo;
     end;
 
     local procedure InsertDemandLines(var ReqLine: Record "Requisition Line")
     var
         UnplannedDemand: Record "Unplanned Demand";
         Item: Record Item;
+        DemandHeaderReqLine: Record "Requisition Line";
         HeaderExists: Boolean;
+        DemandLineExists: Boolean;
     begin
         UnplannedDemand.Copy(TempUnplannedDemand);
 
@@ -164,20 +187,31 @@ codeunit 5522 "Order Planning Mgt."
         OnInsertDemandLinesOnBeforeFindUnplannedDemand(TempUnplannedDemand, ReqLine);
         TempUnplannedDemand.Find('-');
         HeaderExists := false;
+        DemandLineExists := false;
 
         repeat
             if DemandType in [TempUnplannedDemand."Demand Type", DemandType::" "] then begin
-                if not HeaderExists then
+                if not HeaderExists then begin
                     InsertDemandHeader(UnplannedDemand, ReqLine);
+                    DemandHeaderReqLine := ReqLine;
+                end;
                 HeaderExists := true;
 
-                ReqLine.TransferFromUnplannedDemand(TempUnplannedDemand);
-                ReqLine.SetSupplyQty(TempUnplannedDemand."Quantity (Base)", TempUnplannedDemand."Needed Qty. (Base)");
-                ReqLine.SetSupplyDates(TempUnplannedDemand."Demand Date");
-                InsertReqLineFromUnplannedDemand(ReqLine, Item);
+                if ReqLine.TransferFromUnplannedDemandSkipBlockedItem(TempUnplannedDemand) then begin
+                    ReqLine.SetSupplyQty(TempUnplannedDemand."Quantity (Base)", TempUnplannedDemand."Needed Qty. (Base)");
+                    ReqLine.SetSupplyDates(TempUnplannedDemand."Demand Date");
+                    InsertReqLineFromUnplannedDemand(ReqLine, Item);
+                    DemandLineExists := true;
+                end else
+                    if not SkippedBlockedItems.Contains(TempUnplannedDemand."Item No.") then
+                        SkippedBlockedItems.Add(TempUnplannedDemand."Item No.");
             end;
             TempUnplannedDemand.Delete();
         until TempUnplannedDemand.Next() = 0;
+
+        // All demand lines were skipped because their items are blocked.
+        if HeaderExists and not DemandLineExists then
+            DemandHeaderReqLine.Delete();
 
         TempUnplannedDemand.Copy(UnplannedDemand);
     end;
