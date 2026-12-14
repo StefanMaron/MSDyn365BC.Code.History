@@ -515,6 +515,7 @@ table 472 "Job Queue Entry"
         ExpiresBeforeStartErr: Label '%1 must be later than %2.', Comment = '%1 = Expiration Date, %2=Start date';
         UserSessionJobsCannotBeRecurringErr: Label 'You cannot set up recurring user session job queue entries.';
         LastJobQueueLogEntryNo: Integer;
+        ExecutedSystemTaskId: Guid;
         ObjNotFoundErr: Label 'There is no Object with ID %1.', Comment = '%1=Object Id.';
         NoPermissionsErr: Label 'You are not allowed to schedule background tasks. Ask your system administrator to give you permission to do so. Specifically, you need Insert, Modify and Delete Permissions for the %1 table.', Comment = '%1 Table Name';
 
@@ -646,6 +647,18 @@ table 472 "Job Queue Entry"
         OnAfterFinalizeRun(Rec);
     end;
 
+    /// <summary>
+    /// Finalizes the run of the scheduled task that has just executed this entry.
+    /// The executed task is removed by the platform once it completes, so it is not cancelled when the next run is scheduled.
+    /// </summary>
+    /// <param name="ExecutedTaskId">The ID of the scheduled task that executed this entry.</param>
+    internal procedure FinalizeRun(ExecutedTaskId: Guid)
+    begin
+        ExecutedSystemTaskId := ExecutedTaskId;
+        FinalizeRun();
+        Clear(ExecutedSystemTaskId);
+    end;
+
     procedure GetLastLogEntryNo(): Integer
     begin
         exit(LastJobQueueLogEntryNo);
@@ -680,20 +693,40 @@ table 472 "Job Queue Entry"
     end;
 
     procedure FinalizeLogEntry(JobQueueLogEntry: Record "Job Queue Log Entry"; LastErrorCallStack: Text)
+    var
+        RefreshedJobQueueLogEntry: Record "Job Queue Log Entry";
+        ErrorCallStackText: Text;
     begin
+        // Compute the field values first
         if Rec.Status = Status::Error then begin
             JobQueueLogEntry.Status := JobQueueLogEntry.Status::Error;
             JobQueueLogEntry."Error Message" := Rec."Error Message";
             if LastErrorCallStack <> '' then
-                JobQueueLogEntry.SetErrorCallStack(LastErrorCallstack)
+                ErrorCallStackText := LastErrorCallStack
             else
-                JobQueueLogEntry.SetErrorCallStack(GetLastErrorCallstack());
+                ErrorCallStackText := GetLastErrorCallstack();
+            JobQueueLogEntry.SetErrorCallStack(ErrorCallStackText);
             JobQueueLogEntry."Error Message Register Id" := Rec."Error Message Register Id";
         end else
             JobQueueLogEntry.Status := JobQueueLogEntry.Status::Success;
         JobQueueLogEntry."End Date/Time" := CurrentDateTime();
-        OnBeforeModifyLogEntry(JobQueueLogEntry, Rec);
-        JobQueueLogEntry.Modify(true);
+
+        // Refresh and lock the latest version, apply computed values, then let subscribers change the record that is written
+        RefreshedJobQueueLogEntry.ReadIsolation(IsolationLevel::UpdLock);
+        if RefreshedJobQueueLogEntry.Get(JobQueueLogEntry."Entry No.") then begin
+            RefreshedJobQueueLogEntry.Status := JobQueueLogEntry.Status;
+            RefreshedJobQueueLogEntry."End Date/Time" := JobQueueLogEntry."End Date/Time";
+            if JobQueueLogEntry.Status = RefreshedJobQueueLogEntry.Status::Error then begin
+                RefreshedJobQueueLogEntry."Error Message" := JobQueueLogEntry."Error Message";
+                RefreshedJobQueueLogEntry.SetErrorCallStack(ErrorCallStackText);
+                RefreshedJobQueueLogEntry."Error Message Register Id" := JobQueueLogEntry."Error Message Register Id";
+            end;
+            OnBeforeModifyLogEntry(RefreshedJobQueueLogEntry, Rec);
+            RefreshedJobQueueLogEntry.Modify(true);
+        end else begin
+            OnBeforeModifyLogEntry(JobQueueLogEntry, Rec);
+            JobQueueLogEntry.Insert(true);
+        end;
     end;
 
     procedure SetStatus(NewStatus: Option)
@@ -800,7 +833,9 @@ table 472 "Job Queue Entry"
         Success: Boolean;
     begin
         if not IsNullGuid("System Task ID") then begin
-            if ScheduledTask.Get("System Task ID") then begin
+            // The task executing this entry is removed by the platform when it completes; cancelling it would only send a redundant notification.
+            // A different ID means the entry was rescheduled concurrently, and that task must still be cancelled.
+            if ("System Task ID" <> ExecutedSystemTaskId) and ScheduledTask.Get("System Task ID") then begin
                 Success := TASKSCHEDULER.CancelTask("System Task ID");
                 if EmitTelemetry then
                     JobQueueTelemetry.SendTraceOnJobQueueEntryScheduledTaskCancelled(Rec, Success);
