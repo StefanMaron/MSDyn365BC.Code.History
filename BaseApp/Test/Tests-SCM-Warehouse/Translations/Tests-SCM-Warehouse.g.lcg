@@ -3461,6 +3461,15 @@
       <Cmt Name="Dev"><![CDATA[%1, %3 - Quantity; %2 - Unit of Measure Code]D;]A;(LookupHint=Codeunit SCM Warehouse Pick - NamedType PickQuantityErr)]]></Cmt>
     </Cmts>
   </Item>
+  <Item ItemId=";Codeunit 3064124675 - NamedType 3385236070" ItemType=";Codeunit - GlobalVariable" PsrId="63" InstFlg="true" Leaf="true">
+    <Str Cat="Text" CP="DOS">
+      <Val><![CDATA[Unexpected pick take quantity (base) for lot %1.]]></Val>
+    </Str>
+    <Disp Icon="Str" Expand="true" />
+    <Cmts>
+      <Cmt Name="Dev"><![CDATA[%1 - Lot No.]D;]A;(LookupHint=Codeunit SCM Warehouse Pick - NamedType PickTakeQtyBaseForLotErr)]]></Cmt>
+    </Cmts>
+  </Item>
   <Item ItemId=";Codeunit 3064124675 - NamedType 3488018205" ItemType=";Codeunit - GlobalVariable" PsrId="63" InstFlg="true" Leaf="true">
     <Str Cat="Text" CP="DOS">
       <Val><![CDATA[Quantities mismatched for %1 and %2.]]></Val>
