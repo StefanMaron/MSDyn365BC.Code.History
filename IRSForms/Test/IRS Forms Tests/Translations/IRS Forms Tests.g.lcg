@@ -50,6 +50,15 @@
       <Cmt Name="Dev"><![CDATA[(Namespace=Microsoft.Finance.VAT.Reporting)(LookupHint=Codeunit IRS 1099 Document Tests - NamedType ChangingPostingDateInPurchHeaderWhileHavingLineMsg)]]></Cmt>
     </Cmts>
   </Item>
+  <Item ItemId=";Codeunit 3301994773 - NamedType 3428970682" ItemType=";Codeunit - GlobalVariable" PsrId="63" InstFlg="true" Leaf="true">
+    <Str Cat="Text" CP="DOS">
+      <Val><![CDATA[Document IDs must be visible when selecting a source for copying supplemental lines.]]></Val>
+    </Str>
+    <Disp Icon="Str" Expand="true" />
+    <Cmts>
+      <Cmt Name="Dev"><![CDATA[(Namespace=Microsoft.Finance.VAT.Reporting)(LookupHint=Codeunit IRS 1099 Document Tests - NamedType CopySourceDocIDVisibleErr)]]></Cmt>
+    </Cmts>
+  </Item>
   <Item ItemId=";Codeunit 3301994773 - NamedType 2152427800" ItemType=";Codeunit - GlobalVariable" PsrId="63" InstFlg="true" Leaf="true">
     <Str Cat="Text" CP="DOS">
       <Val><![CDATA[You cannot create two form document lines with the same form box.]]></Val>
@@ -75,6 +84,15 @@
     <Disp Icon="Str" Expand="true" />
     <Cmts>
       <Cmt Name="Dev"><![CDATA[(Namespace=Microsoft.Finance.VAT.Reporting)(LookupHint=Codeunit IRS 1099 Document Tests - NamedType PeriodNoNotVisibleErr)]]></Cmt>
+    </Cmts>
+  </Item>
+  <Item ItemId=";Codeunit 3301994773 - NamedType 1840779131" ItemType=";Codeunit - GlobalVariable" PsrId="63" InstFlg="true" Leaf="true">
+    <Str Cat="Text" CP="DOS">
+      <Val><![CDATA[Vendor %1 is not set up for IRS 1099 reporting in the reporting period %2.]]></Val>
+    </Str>
+    <Disp Icon="Str" Expand="true" />
+    <Cmts>
+      <Cmt Name="Dev"><![CDATA[%1 = Vendor No., %2 = Period No.]D;]A;(Namespace=Microsoft.Finance.VAT.Reporting)(LookupHint=Codeunit IRS 1099 Document Tests - NamedType VendorNotSetupForIRS1099Err)]]></Cmt>
     </Cmts>
   </Item>
   <Item ItemId=";Codeunit 2447379500 - NamedType 410573950" ItemType=";Codeunit - GlobalVariable" PsrId="63" InstFlg="true" Leaf="true">
@@ -219,6 +237,24 @@
     <Disp Icon="Str" Expand="true" />
     <Cmts>
       <Cmt Name="Dev"><![CDATA[(Namespace=Microsoft.Finance.VAT.Reporting)(LookupHint=Codeunit IRS Reporting Period Tests - NamedType StartingEndingDateOverlapErr)]]></Cmt>
+    </Cmts>
+  </Item>
+  <Item ItemId=";Codeunit 2972639346 - Method 1208902491 - NamedType 322617363" ItemType=";Codeunit - LocalVariable" PsrId="63" InstFlg="true" Leaf="true">
+    <Str Cat="Text" CP="DOS">
+      <Val><![CDATA[Cannot reset annual test setup for period %1 while transmission %2 exists.]]></Val>
+    </Str>
+    <Disp Icon="Str" Expand="true" />
+    <Cmts>
+      <Cmt Name="Dev"><![CDATA[%1 = reporting period, %2 = transmission ID]D;]A;(Namespace=Microsoft.Finance.VAT.Reporting)(LookupHint=Codeunit IRS Reporting Period Tests - Method DeleteAnnualTestSetup - NamedType AnnualTestSetupInUseErr)]]></Cmt>
+    </Cmts>
+  </Item>
+  <Item ItemId=";EnumExtension 1271549696 - EnumValue 4028409957 - Property 2879900210" ItemType=";EnumExtension - EnumValue" PsrId="63" InstFlg="true" Leaf="true">
+    <Str Cat="Text" CP="DOS">
+      <Val><![CDATA[Unimplemented Test]]></Val>
+    </Str>
+    <Disp Icon="Str" Expand="true" />
+    <Cmts>
+      <Cmt Name="Dev"><![CDATA[(ObjectTarget=Enum 1961836141)(Namespace=Microsoft.Finance.VAT.Reporting)(LookupHint=EnumExtension IRIS Schema Version Test - EnumValue Unimplemented Test - Property Caption)]]></Cmt>
     </Cmts>
   </Item>
 </LCX>
